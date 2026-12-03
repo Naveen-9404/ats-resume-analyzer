@@ -6,9 +6,13 @@ import Register from "./pages/Register";
 import Analyze from "./pages/Analyze";
 import Dashboard from "./pages/Dashboard";
 
-function App() {
+function ProtectedRoute({ children }) {
   const token = localStorage.getItem("token");
 
+  return token ? children : <Navigate to="/login" replace />;
+}
+
+function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
@@ -22,11 +26,9 @@ function App() {
       <Route
         path="/dashboard"
         element={
-          token ? (
+          <ProtectedRoute>
             <Dashboard />
-          ) : (
-            <Navigate to="/login" replace />
-          )
+          </ProtectedRoute>
         }
       />
 

@@ -6,20 +6,15 @@ import logger from "../config/logger.js";
 import resumePrompt from "../prompts/resumePrompt.js";
 
 /* -------------------------------------------------------------------------- */
-/*                           OpenRouter Client                                */
+/*                             Gemini Client                                  */
 /* -------------------------------------------------------------------------- */
 
 const client = new OpenAI({
-  apiKey: env.openRouterApiKey,
+  apiKey: env.geminiApiKey || "missing-gemini-api-key",
 
-  baseURL: "https://openrouter.ai/api/v1",
+  baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
 
   timeout: 45000,
-
-  defaultHeaders: {
-    "HTTP-Referer": "http://localhost:5173",
-    "X-Title": "VectorCV",
-  },
 });
 
 /* -------------------------------------------------------------------------- */
@@ -34,6 +29,13 @@ const normalizeString = (value) =>
 
 const normalizeArray = (value) =>
   Array.isArray(value) ? value : [];
+
+const sanitizeErrorMessage = (message) =>
+  typeof message === "string"
+    ? message
+        .replace(/(?:AIza|sk-)[a-zA-Z0-9_\-]+/g, "[REDACTED]")
+        .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
+    : "Unknown error";
 
 /* -------------------------------------------------------------------------- */
 /*                         Normalize AI Response                              */
@@ -144,9 +146,13 @@ export const getAISuggestions = async (
   jobDescription
 ) => {
   try {
+    if (!env.geminiApiKey) {
+      throw new Error("GEMINI_API_KEY is not configured.");
+    }
+
     const completion =
       await client.chat.completions.create({
-        model: env.openRouterModel,
+        model: env.geminiModel,
 
         temperature: 0,
 
@@ -183,7 +189,7 @@ ${resumeText}
 
     if (!content) {
       throw new Error(
-        "OpenRouter returned an empty response."
+        "Gemini returned an empty response."
       );
     }
 
@@ -201,10 +207,7 @@ ${resumeText}
       status: error?.status || error?.statusCode || null,
       code: error?.code || error?.error?.code || null,
       type: error?.type || error?.error?.type || null,
-      message:
-        typeof error?.message === "string"
-          ? error.message.replace(/sk-[a-zA-Z0-9_\-]+/g, "[REDACTED]")
-          : "Unknown error",
+      message: sanitizeErrorMessage(error?.message),
     };
 
     logger.error("VectorCV AI Provider Error", errorDetails);

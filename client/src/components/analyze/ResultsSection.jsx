@@ -4,6 +4,9 @@ import AISuggestions from "../ai/AISuggestions";
 import ATSCard from "../ats/ATSCard";
 import MatchedSkills from "../ats/MatchedSkills";
 import MissingSkills from "../ats/MissingSkills";
+import CandidateCard from "../common/CandidateCard";
+import FallbackBanner from "../common/FallbackBanner";
+import InterviewQuestionsCard from "../common/InterviewQuestionsCard";
 import BreakdownCard from "../dashboard/BreakdownCard";
 import SaveAnalysisCard from "./SaveAnalysisCard";
 import ResumePreview from "../preview/ResumePreview";
@@ -42,6 +45,11 @@ const ResultsSection = ({
         <Download size={17} />Download PDF
       </button>
     </div>
+
+    <FallbackBanner analysis={analysis} />
+
+    <CandidateCard candidate={analysis.candidate} className="mt-5" />
+
     <div className="mt-6 grid gap-5 lg:grid-cols-3">
       <ATSCard score={analysis.atsScore} />
       <MatchedSkills skills={analysis.matched} />
@@ -54,6 +62,13 @@ const ResultsSection = ({
         <SaveAnalysisCard isMember={isMember} onSave={onSave} saving={saving} />
       </div>
     </div>
+
+    <InterviewQuestionsCard
+      questions={analysis.interviewQuestions}
+      hideWhenEmpty
+      className="mt-5"
+    />
+
     <div className="mt-5">
       <ResumePreview file={resumeFile} fileName={analysis.fileName} />
     </div>

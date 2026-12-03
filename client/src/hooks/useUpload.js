@@ -12,6 +12,10 @@ export const useUpload = ({ onSuccess, submitAnalysis = analyzeResume }) => {
       toast.error("Please upload a resume first.");
       return;
     }
+    if (!jobDescription.trim()) {
+      toast.error("Please paste a job description first.");
+      return;
+    }
     const formData = new FormData();
     formData.append("resume", file);
     formData.append("jobDescription", jobDescription);

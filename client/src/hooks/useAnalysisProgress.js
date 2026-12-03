@@ -5,35 +5,28 @@ const TOTAL_STEPS = 8;
 export default function useAnalysisProgress(
   loading
 ) {
-  const [currentStep, setCurrentStep] =
-    useState(0);
-
-  const [progress, setProgress] =
-    useState(0);
+  const [step, setStep] = useState(0);
 
   useEffect(() => {
     if (!loading) {
-      setCurrentStep(0);
-      setProgress(0);
-      return;
+      const resetTimer = setTimeout(() => {
+        setStep(0);
+      }, 0);
+
+      return () =>
+        clearTimeout(resetTimer);
     }
 
-    let step = 0;
+    let nextStep = 0;
 
     const interval = setInterval(() => {
-      step++;
+      nextStep++;
 
-      if (step <= TOTAL_STEPS) {
-        setCurrentStep(step);
-
-        setProgress(
-          Math.round(
-            (step / TOTAL_STEPS) * 100
-          )
-        );
+      if (nextStep <= TOTAL_STEPS) {
+        setStep(nextStep);
       }
 
-      if (step >= TOTAL_STEPS) {
+      if (nextStep >= TOTAL_STEPS) {
         clearInterval(interval);
       }
     }, 700);
@@ -41,6 +34,11 @@ export default function useAnalysisProgress(
     return () =>
       clearInterval(interval);
   }, [loading]);
+
+  const currentStep = loading ? step : 0;
+  const progress = Math.round(
+    (currentStep / TOTAL_STEPS) * 100
+  );
 
   return {
     currentStep,

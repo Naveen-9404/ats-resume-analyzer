@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import toast from "react-hot-toast";
 import API from "../services/api";
 
 function Login() {
@@ -23,7 +24,7 @@ function Login() {
     e.preventDefault();
 
     if (!form.email || !form.password) {
-      alert("Please fill in all fields.");
+      toast.error("Please fill in all fields.");
       return;
     }
 
@@ -43,9 +44,10 @@ function Login() {
         JSON.stringify(user)
       );
 
+      toast.success(res.data?.message || "Login successful.");
       navigate("/dashboard");
     } catch (err) {
-      alert(
+      toast.error(
         err.response?.data?.message ||
           "Login failed. Please try again."
       );

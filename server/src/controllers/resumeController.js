@@ -1,5 +1,7 @@
+import mongoose from "mongoose";
 import Resume from "../models/Resume.js";
 
+import ApiError from "../utils/ApiError.js";
 import { parseResume } from "../utils/resumeParser.js";
 import { extractKeywords } from "../utils/keywordExtractor.js";
 import { calculateATSScore } from "../utils/atsScore.js";
@@ -408,7 +410,11 @@ export const getHistory = async (req, res) => {
 /*                           Delete Resume                                    */
 /* -------------------------------------------------------------------------- */
 
-export const deleteResume = async (req, res) => {
+export const deleteResume = async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new ApiError(400, "Invalid resume ID."));
+  }
+
   try {
     const deletedResume =
       await Resume.findOneAndDelete({

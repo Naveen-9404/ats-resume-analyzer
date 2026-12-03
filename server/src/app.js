@@ -1,6 +1,7 @@
 import express from "express";
 import helmet from "helmet";
 import compression from "compression";
+import mongoose from "mongoose";
 
 import corsMiddleware from "./config/cors.js";
 
@@ -10,10 +11,18 @@ import errorHandler from "./middlewares/errorHandler.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import resumeRoutes from "./routes/resumeRoutes.js";
+import { apiLimiter } from "./middlewares/rateLimiter.js";
 
 const app = express();
 
 app.set("trust proxy", 1);
+
+const DB_STATES = {
+  0: "disconnected",
+  1: "connected",
+  2: "connecting",
+  3: "disconnecting",
+};
 
 /*
 |--------------------------------------------------------------------------
@@ -52,16 +61,20 @@ app.use(requestLogger);
 */
 
 app.get("/api/v1/health", (req, res) => {
+  const readyState = mongoose.connection.readyState;
+
   res.status(200).json({
     success: true,
     message: "VectorCV API is running",
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || "development",
+    database: {
+      readyState,
+      status: DB_STATES[readyState] || "unknown",
+    },
   });
 });
-
-import { apiLimiter } from "./middlewares/rateLimiter.js";
 
 /*
 |--------------------------------------------------------------------------

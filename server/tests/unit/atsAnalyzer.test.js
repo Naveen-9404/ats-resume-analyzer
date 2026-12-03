@@ -1,59 +1,69 @@
 import { describe, it, expect } from "vitest";
-import { analyzeResume } from "../../src/utils/atsAnalyzer.js";
+import { extractKeywords } from "../../src/utils/keywordExtractor.js";
 import { calculateATSScore } from "../../src/utils/atsScore.js";
 
-describe("ATS Analyzer", () => {
-  it("should match keywords and calculate correct score", () => {
-    const text = "I am a React and Node developer with API experience.";
-    const result = analyzeResume(text);
-    
-    expect(result.matched).toContain("react");
-    expect(result.matched).toContain("node");
-    expect(result.matched).toContain("api");
-    expect(result.missing).toContain("python");
-    
-    // 3 matched out of 10 keywords = 30%
-    expect(result.score).toBe(30);
+describe("Keyword Extractor & Production ATS Scoring Engine", () => {
+  it("should extract unique skills case-insensitively respecting word boundaries", () => {
+    const text = "REACT NODE mOnGoDb react node developer with JavaScript";
+    const keywords = extractKeywords(text);
+
+    expect(keywords).toEqual(["javascript", "mongodb", "node", "react"]);
   });
 
-  it("should handle empty resume text", () => {
-    const result = analyzeResume("");
-    
-    expect(result.matched).toHaveLength(0);
-    expect(result.missing).toHaveLength(10);
+  it("should match keywords and calculate weighted score", () => {
+    const jdKeywords = extractKeywords("Looking for React, Node, and Python.");
+    const resumeText = "React and Node engineer.";
+    const resumeKeywords = extractKeywords(resumeText);
+
+    const result = calculateATSScore(jdKeywords, resumeKeywords, resumeText);
+
+    expect(result.breakdown.matched).toEqual(["node", "react"]);
+    expect(result.breakdown.missing).toEqual(["python"]);
+    // 2/3 * 70 = 46.67 -> 47
+    expect(result.breakdown.keywordMatch).toBe(47);
+    expect(result.score).toBe(47);
+  });
+
+  it("should handle empty resume text without crashing", () => {
+    const jdKeywords = extractKeywords("React and Node");
+    const result = calculateATSScore(jdKeywords, extractKeywords(""), "");
+
+    expect(result.breakdown.matched).toHaveLength(0);
+    expect(result.breakdown.missing).toEqual(["node", "react"]);
     expect(result.score).toBe(0);
   });
 
-  it("should handle duplicate keywords correctly without inflating score", () => {
-    const text = "react react react react";
-    const result = analyzeResume(text);
-    
-    expect(result.matched).toHaveLength(1);
-    expect(result.matched).toContain("react");
-    expect(result.score).toBe(10); // 1 / 10
+  it("should handle duplicate keywords in inputs without inflating score", () => {
+    const jdKeywords = ["react", "react", "node"];
+    const resumeKeywords = ["react", "react"];
+
+    const result = calculateATSScore(jdKeywords, resumeKeywords, "");
+
+    expect(result.breakdown.matched).toEqual(["react"]);
+    expect(result.breakdown.missing).toEqual(["node"]);
+    // 1/2 unique JD keywords * 70 = 35
+    expect(result.score).toBe(35);
   });
 
   it("should never exceed 100 or fall below 0", () => {
-    const allKeywords = "react node mongodb javascript express api sql html css python";
-    const result = analyzeResume(allKeywords);
-    
-    expect(result.score).toBe(100);
-    expect(result.matched).toHaveLength(10);
-    expect(result.missing).toHaveLength(0);
-  });
-  
-  it("should handle boundary matches like capitalization", () => {
-    const text = "REACT NODE mOnGoDb";
-    const result = analyzeResume(text);
-    
-    expect(result.matched).toContain("react");
-    expect(result.matched).toContain("node");
-    expect(result.matched).toContain("mongodb");
-    expect(result.score).toBe(30);
-  });
-});
+    const jdKeywords = ["react", "node"];
+    const resumeKeywords = ["react", "node"];
+    const longResumeText =
+      "Experience Education Project Skill " + "a".repeat(2500);
 
-describe("Production ATS Scoring Engine (calculateATSScore)", () => {
+    const result = calculateATSScore(
+      jdKeywords,
+      resumeKeywords,
+      longResumeText
+    );
+
+    expect(result.breakdown.keywordMatch).toBe(70);
+    expect(result.breakdown.resumeQuality).toBe(20);
+    expect(result.breakdown.completeness).toBe(10);
+    expect(result.score).toBe(100);
+    expect(result.breakdown.missing).toHaveLength(0);
+  });
+
   it("should explicitly return empty matched and missing arrays when job description has zero keywords", () => {
     const result = calculateATSScore([], ["react", "node"], "Experienced developer");
 
@@ -69,7 +79,8 @@ describe("Production ATS Scoring Engine (calculateATSScore)", () => {
   it("should calculate matched and missing keywords when job description keywords are present", () => {
     const jdKeywords = ["react", "node", "typescript"];
     const resumeKeywords = ["react", "node"];
-    const resumeText = "Experienced developer with React and Node skills and education in computer science.";
+    const resumeText =
+      "Experienced developer with React and Node skills and education in computer science.";
 
     const result = calculateATSScore(jdKeywords, resumeKeywords, resumeText);
 

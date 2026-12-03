@@ -58,11 +58,21 @@ function Analyze() {
         clearTimeout(timer);
     }
 
-    setShowResults(false);
+    const resetTimer = setTimeout(() => {
+      setShowResults(false);
+    }, 0);
+
+    return () =>
+      clearTimeout(resetTimer);
   }, [
     hasAnalysis,
     upload.isUploading,
   ]);
+
+  const isResultsVisible =
+    hasAnalysis &&
+    !upload.isUploading &&
+    showResults;
 
   /* ------------------------------------------ */
   /* Save Analysis                             */
@@ -142,7 +152,7 @@ function Analyze() {
           {/* Upload */}
 
           {!upload.isUploading &&
-            !showResults && (
+            !isResultsVisible && (
               <motion.div
                 key="upload"
                 initial={{
@@ -219,7 +229,7 @@ function Analyze() {
 
           {/* Results */}
 
-          {showResults && (
+          {isResultsVisible && (
             <motion.div
               key="results"
               initial={{

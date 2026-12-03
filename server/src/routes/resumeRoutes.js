@@ -2,6 +2,7 @@ import express from "express";
 import multer from "multer";
 
 import authMiddleware from "../middlewares/authMiddleware.js";
+import ApiError from "../utils/ApiError.js";
 
 import { analyzeLimiter } from "../middlewares/rateLimiter.js";
 import {
@@ -24,7 +25,7 @@ const storage = multer.memoryStorage();
 
 const fileFilter = (req, file, cb) => {
   if (file.mimetype !== "application/pdf") {
-    return cb(new Error("Only PDF files are allowed."), false);
+    return cb(new ApiError(400, "Only PDF files are allowed."), false);
   }
 
   cb(null, true);
@@ -69,7 +70,3 @@ router.delete(
 );
 
 export default router;
-
-
-
-

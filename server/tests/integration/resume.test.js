@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
 import app from "../../src/app.js";
+import jwt from "jsonwebtoken";
+import env from "../../src/config/env.js";
 import User from "../../src/models/User.js";
+import Resume from "../../src/models/Resume.js";
 import * as aiAnalyzer from "../../src/utils/aiAnalyzer.js";
 import { authLimiter } from "../../src/middlewares/rateLimiter.js";
 import * as resumeParser from "../../src/utils/resumeParser.js";
@@ -181,6 +184,38 @@ describe("Resume API Integration", () => {
       expect(res.body.message).toContain("Job description is required");
     });
 
+    it("should return 400 when uploading a non-PDF file", async () => {
+      const res = await request(app)
+        .post("/api/v1/resume/analyze")
+        .set("X-Forwarded-For", "1.1.3.6")
+        .attach("resume", Buffer.from("plain text resume"), {
+          filename: "resume.txt",
+          contentType: "text/plain",
+        })
+        .field("jobDescription", jobDescriptionSample);
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toBe("Only PDF files are allowed.");
+    });
+
+    it("should return 400 when uploaded PDF exceeds 5 MB limit", async () => {
+      const oversizedBuffer = Buffer.alloc(5 * 1024 * 1024 + 10);
+
+      const res = await request(app)
+        .post("/api/v1/resume/analyze")
+        .set("X-Forwarded-For", "1.1.3.7")
+        .attach("resume", oversizedBuffer, {
+          filename: "large.pdf",
+          contentType: "application/pdf",
+        })
+        .field("jobDescription", jobDescriptionSample);
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toContain("5 MB");
+    });
+
     it("should preserve real local ATS scores and keyword arrays when AI fails", async () => {
       const parseSpy = vi.spyOn(resumeParser, "parseResume").mockResolvedValue(resumeTextSample);
       const aiSpy = vi.spyOn(aiAnalyzer, "getAISuggestions").mockResolvedValue({
@@ -295,5 +330,162 @@ describe("Resume API Integration", () => {
       aiSpy.mockRestore();
     });
   });
-});
 
+  describe("DELETE /api/v1/resume/:id", () => {
+    let ownerToken;
+    let intruderToken;
+    let savedResume;
+
+    beforeEach(async () => {
+      const owner = await User.create({
+        name: "Owner User",
+        email: "owner-del@example.com",
+        password: "Password123!",
+      });
+
+      const intruder = await User.create({
+        name: "Intruder User",
+        email: "intruder-del@example.com",
+        password: "Password123!",
+      });
+
+      ownerToken = jwt.sign({ id: owner._id, email: owner.email }, env.jwtSecret);
+      intruderToken = jwt.sign({ id: intruder._id, email: intruder.email }, env.jwtSecret);
+
+      savedResume = await Resume.create({
+        user: owner._id,
+        fileName: "delete-target.pdf",
+        resumeText: "Sample text",
+        jobDescription: "Sample JD",
+        atsScore: 75,
+      });
+    });
+
+    it("should return 400 for an invalid resume ID without querying MongoDB", async () => {
+      const deleteSpy = vi.spyOn(Resume, "findOneAndDelete");
+
+      const res = await request(app)
+        .delete("/api/v1/resume/not-a-valid-id")
+        .set("X-Forwarded-For", "1.1.4.10")
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toBe("Invalid resume ID.");
+      expect(deleteSpy).not.toHaveBeenCalled();
+
+      deleteSpy.mockRestore();
+    });
+
+    it("should return 404 when trying to delete another user's resume", async () => {
+      const res = await request(app)
+        .delete(`/api/v1/resume/${savedResume._id}`)
+        .set("X-Forwarded-For", "1.1.4.11")
+        .set("Authorization", `Bearer ${intruderToken}`);
+
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
+      expect(await Resume.findById(savedResume._id)).not.toBeNull();
+    });
+
+    it("should delete an existing resume belonging to the authenticated user", async () => {
+      const res = await request(app)
+        .delete(`/api/v1/resume/${savedResume._id}`)
+        .set("X-Forwarded-For", "1.1.4.12")
+        .set("Authorization", `Bearer ${ownerToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.deletedId).toBe(savedResume._id.toString());
+      expect(await Resume.findById(savedResume._id)).toBeNull();
+    });
+  });
+
+  describe("GET /api/v1/resume/history", () => {
+    let userAToken;
+    let userA;
+    let userB;
+
+    beforeEach(async () => {
+      userA = await User.create({
+        name: "History User A",
+        email: "history-a@example.com",
+        password: "Password123!",
+      });
+
+      userB = await User.create({
+        name: "History User B",
+        email: "history-b@example.com",
+        password: "Password123!",
+      });
+
+      userAToken = jwt.sign(
+        { id: userA._id, email: userA.email },
+        env.jwtSecret
+      );
+    });
+
+    it("should reject unauthenticated requests with 401", async () => {
+      const res = await request(app)
+        .get("/api/v1/resume/history")
+        .set("X-Forwarded-For", "1.1.5.1");
+
+      expect(res.status).toBe(401);
+      expect(res.body.success).toBe(false);
+    });
+
+    it("should return empty array for authenticated user with no saved resumes", async () => {
+      const res = await request(app)
+        .get("/api/v1/resume/history")
+        .set("X-Forwarded-For", "1.1.5.2")
+        .set("Authorization", `Bearer ${userAToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.count).toBe(0);
+      expect(res.body.data).toEqual([]);
+    });
+
+    it("should return only the authenticated user's resumes sorted newest-first without resumeText", async () => {
+      const older = await Resume.create({
+        user: userA._id,
+        fileName: "older.pdf",
+        resumeText: "Older full resume text",
+        jobDescription: "Older JD",
+        atsScore: 65,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      });
+
+      const newer = await Resume.create({
+        user: userA._id,
+        fileName: "newer.pdf",
+        resumeText: "Newer full resume text",
+        jobDescription: "Newer JD",
+        atsScore: 90,
+        createdAt: new Date("2026-02-01T00:00:00Z"),
+      });
+
+      await Resume.create({
+        user: userB._id,
+        fileName: "other-user.pdf",
+        resumeText: "Other user resume text",
+        jobDescription: "Other JD",
+        atsScore: 80,
+      });
+
+      const res = await request(app)
+        .get("/api/v1/resume/history")
+        .set("X-Forwarded-For", "1.1.5.3")
+        .set("Authorization", `Bearer ${userAToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.count).toBe(2);
+      expect(res.body.data).toHaveLength(2);
+      expect(res.body.data[0]._id).toBe(newer._id.toString());
+      expect(res.body.data[1]._id).toBe(older._id.toString());
+      expect(res.body.data[0].fileName).toBe("newer.pdf");
+      expect(res.body.data[0].resumeText).toBeUndefined();
+    });
+  });
+});

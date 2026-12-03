@@ -1,6 +1,16 @@
 import { useState } from "react";
 
-const initialAnalysis = { atsScore: null, breakdown: {}, matched: [], missing: [], aiSuggestions: "", preview: "" };
+const initialAnalysis = {
+  atsScore: null,
+  breakdown: {},
+  matched: [],
+  missing: [],
+  candidate: {},
+  interviewQuestions: [],
+  isFallback: false,
+  aiSuggestions: "",
+  preview: "",
+};
 
 export const useATS = () => {
   const [analysis, setAnalysis] = useState(initialAnalysis);

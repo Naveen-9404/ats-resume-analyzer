@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import ConfirmDialog from "../components/common/ConfirmDialog";
+import CandidateCard from "../components/common/CandidateCard";
+import FallbackBanner from "../components/common/FallbackBanner";
+import InterviewQuestionsCard from "../components/common/InterviewQuestionsCard";
 
 import DashboardLayout from "../components/dashboard/DashboardLayout";
 import DashboardHeader from "../components/dashboard/DashboardHeader";
@@ -49,10 +52,13 @@ const EMPTY_ANALYSIS = {
   breakdown: {},
   matched: [],
   missing: [],
+  candidate: {},
   summary: "",
   strengths: [],
   improvements: [],
   recommendations: [],
+  interviewQuestions: [],
+  isFallback: false,
   recruiterVerdict: {
     rating: "",
     reason: "",
@@ -66,7 +72,13 @@ function Dashboard() {
 
   const { analysis, setAnalysis, hasAnalysis } = useATS();
 
-  const { history, removeHistory } = useHistory();
+  const {
+    history,
+    loading: historyLoading,
+    error: historyError,
+    fetchHistory,
+    removeHistory,
+  } = useHistory();
 
   const [pendingDelete, setPendingDelete] = useState(null);
 
@@ -125,7 +137,15 @@ function Dashboard() {
         username={user.name?.split(" ")[0] || "there"}
       />
 
-      <StatsGrid values={stats} />
+      {hasAnalysis && <FallbackBanner analysis={current} />}
+
+      {hasAnalysis && (
+        <CandidateCard candidate={current.candidate} className="mt-6" />
+      )}
+
+      <div className="mt-6">
+        <StatsGrid values={stats} />
+      </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.25fr_.75fr]">
         <ATSScoreCard
@@ -170,6 +190,11 @@ function Dashboard() {
         />
       </div>
 
+      <InterviewQuestionsCard
+        questions={current.interviewQuestions}
+        className="mt-6 p-8"
+      />
+
       <div className="mt-6">
         {!hasAnalysis ? (
           <ResumePreview
@@ -187,6 +212,9 @@ function Dashboard() {
 
       <ResumeHistory
         history={history}
+        loading={historyLoading}
+        error={historyError}
+        onRetry={fetchHistory}
         onView={handleViewHistory}
         onDelete={setPendingDelete}
         onDownload={handleDownload}

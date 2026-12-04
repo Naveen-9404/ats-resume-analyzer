@@ -18,7 +18,7 @@ const allowedOrigins = Array.from(
 );
 
 const vercelOriginPattern =
-  /^https:\/\/ats-resume-analyzer-gg6v(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+  /^https:\/\/ats-resume-analyzer(?:-[a-z0-9-]+)?\.vercel\.app$/i;
 
 const corsOptions = {
   origin: (origin, callback) => {

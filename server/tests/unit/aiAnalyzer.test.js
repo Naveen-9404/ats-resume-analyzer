@@ -9,13 +9,15 @@ import {
   afterEach,
 } from "vitest";
 
-const { mockCreate } = vi.hoisted(() => ({
+const { mockCreate, mockOpenAIConfig } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
+  mockOpenAIConfig: [],
 }));
 
 vi.mock("openai", () => ({
   default: class MockOpenAI {
-    constructor() {
+    constructor(config) {
+      mockOpenAIConfig.push(config);
       this.chat = {
         completions: {
           create: mockCreate,
@@ -358,6 +360,35 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
     );
 
     missingKeyLoggerSpy.mockRestore();
+    await loadAnalyzerWithEnv({ apiKey: "test-gemini-key" });
+  });
+
+  it("should trim whitespace/quotes from GEMINI_API_KEY and normalize models/ prefix in GEMINI_MODEL", async () => {
+    mockOpenAIConfig.length = 0;
+    await loadAnalyzerWithEnv({
+      apiKey: '  "trimmed-gemini-key"  ',
+      model: '  "models/gemini-2.5-flash"  ',
+    });
+
+    expect(mockOpenAIConfig[0]).toEqual(
+      expect.objectContaining({
+        apiKey: "trimmed-gemini-key",
+        baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+      })
+    );
+
+    mockCreate.mockResolvedValueOnce({
+      choices: [{ message: { content: JSON.stringify({ atsScore: 81 }) } }],
+    });
+
+    const result = await getAISuggestions("Resume text", "Job description text");
+
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gemini-2.5-flash" })
+    );
+    expect(result.isFallback).toBe(false);
+    expect(result.atsScore).toBe(81);
+
     await loadAnalyzerWithEnv({ apiKey: "test-gemini-key" });
   });
 });

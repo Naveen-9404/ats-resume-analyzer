@@ -62,6 +62,11 @@ const extractDbNameFromUri = (uri) => {
   return dbPath.trim();
 };
 
+const cleanEnvString = (value) =>
+  typeof value === "string"
+    ? value.trim().replace(/^(["'])(.*)\1$/, "$2").trim()
+    : "";
+
 const mongoDbName =
   process.env.MONGO_DB_NAME?.trim() ||
   extractDbNameFromUri(rawMongoUri) ||
@@ -79,8 +84,10 @@ const env = Object.freeze({
   jwtSecret: process.env.JWT_SECRET.trim(),
 
   // Gemini AI
-  geminiApiKey: process.env.GEMINI_API_KEY?.trim() || "",
-  geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+  geminiApiKey: cleanEnvString(process.env.GEMINI_API_KEY),
+  geminiModel:
+    cleanEnvString(process.env.GEMINI_MODEL).replace(/^models\//i, "") ||
+    "gemini-2.5-flash",
 
   // Environment
   nodeEnv:

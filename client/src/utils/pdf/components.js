@@ -162,12 +162,31 @@ export function drawCover(
 /* CANDIDATE PROFILE                                       */
 /* ======================================================= */
 
-const splitFieldValue = (doc, value, maxWidth) => {
-  const display =
-    typeof value === "string" && value.trim() ? value.trim() : "-";
+const sanitizePdfText = (value) => {
+  if (typeof value !== "string") return "-";
+  const cleaned = value
+    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, "")
+    .replace(/\u00A0/g, " ")
+    .trim();
+  return cleaned || "-";
+};
+
+const fitFieldValue = (doc, value, maxWidth) => {
+  const display = sanitizePdfText(value);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  return doc.splitTextToSize(display, maxWidth).slice(0, 2);
+
+  let fontSize = 10;
+  doc.setFontSize(fontSize);
+
+  if (doc.getTextWidth(display) > maxWidth) {
+    fontSize = 9;
+    doc.setFontSize(fontSize);
+  }
+
+  return {
+    fontSize,
+    lines: doc.splitTextToSize(display, maxWidth),
+  };
 };
 
 export function drawCandidate(
@@ -188,22 +207,23 @@ export function drawCandidate(
   const colWidth = 78;
   const rows = [
     [
-      { label: "Name", lines: splitFieldValue(doc, c.name, colWidth) },
-      { label: "Email", lines: splitFieldValue(doc, c.email, colWidth) },
+      { label: "Name", ...fitFieldValue(doc, c.name, colWidth) },
+      { label: "Email", ...fitFieldValue(doc, c.email, colWidth) },
     ],
     [
-      { label: "Phone", lines: splitFieldValue(doc, c.phone, colWidth) },
-      { label: "LinkedIn", lines: splitFieldValue(doc, c.linkedin, colWidth) },
+      { label: "Phone", ...fitFieldValue(doc, c.phone, colWidth) },
+      { label: "LinkedIn", ...fitFieldValue(doc, c.linkedin, colWidth) },
     ],
     [
-      { label: "GitHub", lines: splitFieldValue(doc, c.github, colWidth) },
-      { label: "Portfolio", lines: splitFieldValue(doc, c.portfolio, colWidth) },
+      { label: "GitHub", ...fitFieldValue(doc, c.github, colWidth) },
+      { label: "Portfolio", ...fitFieldValue(doc, c.portfolio, colWidth) },
     ],
   ];
 
-  const rowHeights = rows.map(([left, right]) =>
-    Math.max(left.lines.length, right.lines.length) > 1 ? 21 : 17
-  );
+  const rowHeights = rows.map(([left, right]) => {
+    const maxLines = Math.max(left.lines.length, right.lines.length, 1);
+    return 12 + maxLines * 5;
+  });
 
   const cardHeight =
     14 + rowHeights.reduce((sum, height) => sum + height, 0);
@@ -224,16 +244,16 @@ export function drawCandidate(
       { x: 108, ...right },
     ];
 
-    fields.forEach(({ x, label, lines }) => {
+    fields.forEach(({ x, label, lines, fontSize }) => {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(FONT.small);
       doc.setTextColor(COLORS.slate);
-      doc.text(label, x, rowY);
+      doc.text(label, x, rowY, { align: "left" });
 
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
+      doc.setFontSize(fontSize);
       doc.setTextColor(COLORS.navy);
-      doc.text(lines, x, rowY + 5.5);
+      doc.text(lines, x, rowY + 5.5, { align: "left" });
     });
 
     rowY += rowHeights[index];

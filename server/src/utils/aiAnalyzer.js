@@ -9,12 +9,26 @@ import resumePrompt from "../prompts/resumePrompt.js";
 /*                             Gemini Client                                  */
 /* -------------------------------------------------------------------------- */
 
+const GEMINI_BASE_URL =
+  "https://generativelanguage.googleapis.com/v1beta/openai/";
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+
+const cleanConfigValue = (value) =>
+  typeof value === "string"
+    ? value.trim().replace(/^(["'])(.*)\1$/, "$2").trim()
+    : "";
+
+const resolvedApiKey = cleanConfigValue(env.geminiApiKey);
+const resolvedDefaultModel =
+  cleanConfigValue(env.geminiModel).replace(/^models\//i, "") ||
+  DEFAULT_GEMINI_MODEL;
+
 const client = new OpenAI({
-  apiKey: env.geminiApiKey || "missing-gemini-api-key",
+  apiKey: resolvedApiKey || "missing-gemini-api-key",
 
-  baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+  baseURL: GEMINI_BASE_URL,
 
-  timeout: 45000,
+  timeout: 60000,
 });
 
 /* -------------------------------------------------------------------------- */
@@ -39,12 +53,16 @@ const sanitizeErrorMessage = (message) =>
     : "Unknown error";
 
 const classifyAIError = (error, status, sanitizedMessage) => {
-  const code = error?.code || error?.error?.code || null;
+  const code =
+    error?.code || error?.error?.code || error?.cause?.code || null;
   const name = error?.name || "Error";
-  const combined = `${name} ${code || ""} ${sanitizedMessage}`.toLowerCase();
+  const providerMessage = sanitizeErrorMessage(
+    error?.error?.message || error?.cause?.message || ""
+  );
+  const combined = `${name} ${code || ""} ${sanitizedMessage} ${providerMessage}`.toLowerCase();
 
   if (
-    !env.geminiApiKey ||
+    !cleanConfigValue(env.geminiApiKey) ||
     sanitizedMessage === "GEMINI_API_KEY is not configured."
   ) {
     return {
@@ -67,7 +85,14 @@ const classifyAIError = (error, status, sanitizedMessage) => {
   if (status === 404 || /model_not_found|not found/.test(combined)) {
     return {
       category: "MODEL_NOT_FOUND",
-      reason: `Configured Gemini model "${env.geminiModel}" was not found (HTTP 404).`,
+      reason: `Configured Gemini model "${resolvedDefaultModel}" was not found (HTTP 404).`,
+    };
+  }
+
+  if (status === 400) {
+    return {
+      category: "INVALID_REQUEST",
+      reason: `Gemini API rejected the request payload (HTTP 400): ${sanitizedMessage}`,
     };
   }
 
@@ -83,7 +108,8 @@ const classifyAIError = (error, status, sanitizedMessage) => {
 
   if (
     name === "APIConnectionTimeoutError" ||
-    /etimedout|econnrefused|enotfound|econnreset|timed out|network/.test(
+    name === "APIConnectionError" ||
+    /etimedout|econnrefused|enotfound|econnreset|timed out|network|connection error/.test(
       combined
     )
   ) {
@@ -218,13 +244,18 @@ export const getAISuggestions = async (
   jobDescription
 ) => {
   try {
-    if (!env.geminiApiKey) {
+    const apiKey = cleanConfigValue(env.geminiApiKey);
+    const model =
+      cleanConfigValue(env.geminiModel).replace(/^models\//i, "") ||
+      DEFAULT_GEMINI_MODEL;
+
+    if (!apiKey) {
       throw new Error("GEMINI_API_KEY is not configured.");
     }
 
     const completion =
       await client.chat.completions.create({
-        model: env.geminiModel,
+        model,
 
         temperature: 0,
 
@@ -282,7 +313,7 @@ ${resumeText}
       category,
       name: error?.name || "Error",
       status,
-      code: error?.code || error?.error?.code || null,
+      code: error?.code || error?.error?.code || error?.cause?.code || null,
       type: error?.type || error?.error?.type || null,
       reason,
       message,

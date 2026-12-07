@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { extractCandidateDetails } from "../../src/utils/candidateExtractor.js";
+import {
+  extractCandidateDetails,
+  extractEmail,
+} from "../../src/utils/candidateExtractor.js";
 
 describe("Deterministic Candidate Extractor", () => {
   it("should extract all candidate fields from flattened single-line PDF resume text", () => {
@@ -56,5 +59,17 @@ describe("Deterministic Candidate Extractor", () => {
       portfolio: "",
       location: "",
     });
+  });
+
+  it("should preserve the full email including its first character across invisible PDF chars and prefixes", () => {
+    expect(extractEmail("Email: d\u200Bnaveen@gmail.com")).toBe(
+      "dnaveen@gmail.com"
+    );
+    expect(extractEmail("mailto:\uFEFFa.dev@example.com,")).toBe(
+      "a.dev@example.com"
+    );
+    expect(extractEmail("...naveen\u00ADkumar@gmail.com")).toBe(
+      "naveenkumar@gmail.com"
+    );
   });
 });

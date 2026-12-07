@@ -129,9 +129,26 @@ const extractNameFromWords = (segment = "") => {
   return toTitleCaseIfAllCaps(picked.join(" "));
 };
 
+const INVISIBLE_CHARS_RE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+
+const normalizeInputText = (text = "") =>
+  typeof text === "string"
+    ? text.replace(INVISIBLE_CHARS_RE, "").replace(/\u00A0/g, " ")
+    : "";
+
 export const extractEmail = (text = "") => {
-  const match = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-  return match ? match[0].replace(/[.,;:)>\]"']+$/g, "") : "";
+  const normalized = normalizeInputText(text);
+  if (!normalized) return "";
+
+  const match = normalized.match(
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
+  );
+
+  return match
+    ? match[0]
+        .replace(/^\.+/, "")
+        .replace(/[.,;:)>\]"']+$/g, "")
+    : "";
 };
 
 export const extractPhone = (text = "") => {
@@ -213,7 +230,8 @@ export const extractName = (text = "") => {
 };
 
 export const extractCandidateDetails = (resumeText = "") => {
-  if (typeof resumeText !== "string" || !resumeText.trim()) {
+  const normalizedText = normalizeInputText(resumeText);
+  if (!normalizedText.trim()) {
     return {
       name: "",
       email: "",
@@ -226,12 +244,12 @@ export const extractCandidateDetails = (resumeText = "") => {
   }
 
   return {
-    name: extractName(resumeText),
-    email: extractEmail(resumeText),
-    phone: extractPhone(resumeText),
-    linkedin: extractLinkedIn(resumeText),
-    github: extractGitHub(resumeText),
-    portfolio: extractPortfolio(resumeText),
+    name: extractName(normalizedText),
+    email: extractEmail(normalizedText),
+    phone: extractPhone(normalizedText),
+    linkedin: extractLinkedIn(normalizedText),
+    github: extractGitHub(normalizedText),
+    portfolio: extractPortfolio(normalizedText),
     location: "",
   };
 };

@@ -115,7 +115,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
   beforeEach(() => {
     mockCreate.mockReset();
-    loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => { });
+    loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -181,7 +181,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
     const customLoggerSpy = vi
       .spyOn(logger, "error")
-      .mockImplementation(() => { });
+      .mockImplementation(() => {});
 
     mockCreate.mockResolvedValueOnce({
       choices: [{ message: { content: JSON.stringify({ atsScore: 77 }) } }],
@@ -206,6 +206,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
     const result = await getAISuggestions("Resume text", "Job description text");
 
+    expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(result.isFallback).toBe(true);
     expect(result.atsScore).toBeNull();
     expect(result.careerReadiness).toBeNull();
@@ -214,8 +215,9 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
     expect(result.missingSkills).toBeNull();
     expect(result.summary).toContain("AI analysis is temporarily unavailable");
     expect(loggerErrorSpy).toHaveBeenCalledWith(
-      "VectorCV AI Provider Error",
+      expect.stringContaining("[INVALID_RESPONSE]"),
       expect.objectContaining({
+        category: "INVALID_RESPONSE",
         name: "SyntaxError",
       })
     );
@@ -228,12 +230,14 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
     const result = await getAISuggestions("Resume text", "Job description text");
 
+    expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(result.isFallback).toBe(true);
     expect(result.atsScore).toBeNull();
     expect(result.breakdown).toBeNull();
     expect(loggerErrorSpy).toHaveBeenCalledWith(
-      "VectorCV AI Provider Error",
+      expect.stringContaining("[INVALID_RESPONSE]"),
       expect.objectContaining({
+        category: "INVALID_RESPONSE",
         message: "Gemini returned an empty response.",
       })
     );
@@ -243,7 +247,9 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
     {
       label: "401 Unauthorized (redacting secret keys)",
       err: Object.assign(
-        new Error("Invalid API key AIzaSySecretExample12345 at ?key=AIzaSyAnotherKey"),
+        new Error(
+          "Invalid API key AIzaSySecretExample12345 at ?key=AIzaSyAnotherKey with Bearer tok_secret_123"
+        ),
         {
           name: "AuthenticationError",
           status: 401,
@@ -251,6 +257,16 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
         }
       ),
       expectedStatus: 401,
+      expectedCategory: "UNAUTHORIZED",
+    },
+    {
+      label: "403 Forbidden",
+      err: Object.assign(new Error("API key permission denied"), {
+        name: "PermissionDeniedError",
+        status: 403,
+      }),
+      expectedStatus: 403,
+      expectedCategory: "UNAUTHORIZED",
     },
     {
       label: "404 Model Not Found",
@@ -260,6 +276,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
         code: "model_not_found",
       }),
       expectedStatus: 404,
+      expectedCategory: "MODEL_NOT_FOUND",
     },
     {
       label: "429 Rate Limit",
@@ -269,12 +286,14 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
         code: "rate_limit_exceeded",
       }),
       expectedStatus: 429,
+      expectedCategory: "RATE_LIMITED",
     },
-  ])("should return transparent fallback and log sanitized details on $label", async ({ err, expectedStatus }) => {
+  ])("should return transparent fallback and log sanitized details on $label", async ({ err, expectedStatus, expectedCategory }) => {
     mockCreate.mockRejectedValueOnce(err);
 
     const result = await getAISuggestions("Resume text", "Job description text");
 
+    expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(result.isFallback).toBe(true);
     expect(result.atsScore).toBeNull();
     expect(result.careerReadiness).toBeNull();
@@ -283,10 +302,14 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
     expect(result.missingSkills).toBeNull();
     expect(result.recruiterVerdict.reason).toContain("AI service was unavailable");
 
-    const loggedDetails = loggerErrorSpy.mock.calls[0][1];
+    const [loggedHeadline, loggedDetails] = loggerErrorSpy.mock.calls[0];
+    expect(loggedHeadline).toContain(`[${expectedCategory}]`);
+    expect(loggedHeadline).toContain(`status: ${expectedStatus}`);
+    expect(loggedDetails.category).toBe(expectedCategory);
     expect(loggedDetails.status).toBe(expectedStatus);
     expect(loggedDetails.message).not.toContain("AIzaSySecretExample12345");
     expect(loggedDetails.message).not.toContain("AIzaSyAnotherKey");
+    expect(loggedDetails.message).not.toContain("tok_secret_123");
   });
 
   it("should return transparent fallback on timeout and network errors", async () => {
@@ -299,12 +322,14 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
     const result = await getAISuggestions("Resume text", "Job description text");
 
+    expect(mockCreate).toHaveBeenCalledTimes(1);
     expect(result.isFallback).toBe(true);
     expect(result.atsScore).toBeNull();
     expect(result.breakdown).toBeNull();
     expect(loggerErrorSpy).toHaveBeenCalledWith(
-      "VectorCV AI Provider Error",
+      expect.stringContaining("[TIMEOUT_OR_NETWORK]"),
       expect.objectContaining({
+        category: "TIMEOUT_OR_NETWORK",
         name: "APIConnectionTimeoutError",
         code: "ETIMEDOUT",
       })
@@ -316,7 +341,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
 
     const missingKeyLoggerSpy = vi
       .spyOn(logger, "error")
-      .mockImplementation(() => { });
+      .mockImplementation(() => {});
 
     const result = await getAISuggestions("Resume text", "Job description text");
 
@@ -325,8 +350,9 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
     expect(result.atsScore).toBeNull();
     expect(result.breakdown).toBeNull();
     expect(missingKeyLoggerSpy).toHaveBeenCalledWith(
-      "VectorCV AI Provider Error",
+      expect.stringContaining("[MISSING_API_KEY]"),
       expect.objectContaining({
+        category: "MISSING_API_KEY",
         message: "GEMINI_API_KEY is not configured.",
       })
     );

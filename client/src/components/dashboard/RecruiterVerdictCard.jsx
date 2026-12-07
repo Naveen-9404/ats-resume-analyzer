@@ -19,6 +19,8 @@ function RecruiterVerdictCard({
   const probability =
     rating.toLowerCase() === "excellent match"
       ? 92
+      : rating.toLowerCase() === "strong match"
+      ? 88
       : rating.toLowerCase() === "good match"
       ? 80
       : rating.toLowerCase() === "average match"

@@ -329,6 +329,101 @@ describe("Resume API Integration", () => {
       parseSpy.mockRestore();
       aiSpy.mockRestore();
     });
+
+    it("should populate deterministic candidate details and Strong Match verdict when AI falls back on high ATS score", async () => {
+      const richResumeText =
+        "Jane Marie Doe Software Engineer jane@example.com +1 555-234-5678 linkedin.com/in/janedoe github.com/janedoe https://janedoe.dev Experience Education Project Skill React Node Python SQL " +
+        "details ".repeat(350);
+
+      const parseSpy = vi.spyOn(resumeParser, "parseResume").mockResolvedValue(richResumeText);
+      const aiSpy = vi.spyOn(aiAnalyzer, "getAISuggestions").mockResolvedValue({
+        isFallback: true,
+        candidate: { name: "", email: "", phone: "", linkedin: "", github: "", portfolio: "", location: "" },
+        summary: "AI analysis is temporarily unavailable. VectorCV generated a fallback analysis using the ATS engine.",
+        atsScore: null,
+        careerReadiness: null,
+        breakdown: null,
+        matchedSkills: null,
+        missingSkills: null,
+        recommendations: ["Tailor resume for the role"],
+        recruiterVerdict: { rating: "Average Match", reason: "AI service was unavailable." },
+      });
+
+      const res = await request(app)
+        .post("/api/v1/resume/analyze")
+        .set("X-Forwarded-For", "1.1.3.8")
+        .attach("resume", Buffer.from("%PDF-1.4 dummy"), {
+          filename: "candidate.pdf",
+          contentType: "application/pdf",
+        })
+        .field("jobDescription", jobDescriptionSample);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.isFallback).toBe(true);
+      expect(res.body.data.atsScore).toBeGreaterThanOrEqual(80);
+      expect(res.body.data.recruiterVerdict.rating).toBe("Strong Match");
+      expect(res.body.data.candidate).toEqual({
+        name: "Jane Marie Doe",
+        email: "jane@example.com",
+        phone: "+1 555-234-5678",
+        linkedin: "https://linkedin.com/in/janedoe",
+        github: "https://github.com/janedoe",
+        portfolio: "https://janedoe.dev",
+        location: "",
+      });
+
+      parseSpy.mockRestore();
+      aiSpy.mockRestore();
+    });
+
+    it("should prefer non-empty AI candidate fields and fall back to regex-extracted fields for empty ones", async () => {
+      const textWithLinks =
+        "Alex Mercer alex@example.com +1 555-111-2222 linkedin.com/in/alex github.com/alexm React Node";
+
+      const parseSpy = vi.spyOn(resumeParser, "parseResume").mockResolvedValue(textWithLinks);
+      const aiSpy = vi.spyOn(aiAnalyzer, "getAISuggestions").mockResolvedValue({
+        candidate: {
+          name: "Alexander Mercer",
+          email: "",
+          phone: "",
+          linkedin: "",
+          github: "https://github.com/alexm-official",
+          portfolio: "",
+          location: "Seattle, WA",
+        },
+        atsScore: 84,
+        careerReadiness: 85,
+        breakdown: { resumeQuality: 85, keywordMatch: 85, skillsMatch: 85, formatting: 85 },
+        matchedSkills: ["react", "node"],
+        missingSkills: ["python"],
+        summary: "Good fit.",
+        recruiterVerdict: { rating: "Strong Match", reason: "Matches role." },
+        isFallback: false,
+      });
+
+      const res = await request(app)
+        .post("/api/v1/resume/analyze")
+        .set("X-Forwarded-For", "1.1.3.9")
+        .attach("resume", Buffer.from("%PDF-1.4 dummy"), {
+          filename: "alex.pdf",
+          contentType: "application/pdf",
+        })
+        .field("jobDescription", jobDescriptionSample);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.candidate).toEqual({
+        name: "Alexander Mercer",
+        email: "alex@example.com",
+        phone: "+1 555-111-2222",
+        linkedin: "https://linkedin.com/in/alex",
+        github: "https://github.com/alexm-official",
+        portfolio: "",
+        location: "Seattle, WA",
+      });
+
+      parseSpy.mockRestore();
+      aiSpy.mockRestore();
+    });
   });
 
   describe("DELETE /api/v1/resume/:id", () => {

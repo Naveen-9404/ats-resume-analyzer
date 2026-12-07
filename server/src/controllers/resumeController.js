@@ -3,6 +3,7 @@ import Resume from "../models/Resume.js";
 
 import ApiError from "../utils/ApiError.js";
 import { parseResume } from "../utils/resumeParser.js";
+import { extractCandidateDetails } from "../utils/candidateExtractor.js";
 import { extractKeywords } from "../utils/keywordExtractor.js";
 import { calculateATSScore } from "../utils/atsScore.js";
 import { getAISuggestions } from "../utils/aiAnalyzer.js";
@@ -11,23 +12,6 @@ import logger from "../config/logger.js";
 /* -------------------------------------------------------------------------- */
 /*                             Default Objects                                */
 /* -------------------------------------------------------------------------- */
-
-const EMPTY_CANDIDATE = {
-  name: "",
-  email: "",
-  phone: "",
-  linkedin: "",
-  github: "",
-  portfolio: "",
-  location: "",
-};
-
-const EMPTY_BREAKDOWN = {
-  resumeQuality: 0,
-  keywordMatch: 0,
-  skillsMatch: 0,
-  formatting: 0,
-};
 
 const EMPTY_VERDICT = {
   rating: "Average Match",
@@ -42,11 +26,13 @@ const buildAnalysis = async (
   file,
   jobDescription
 ) => {
-  /* ---------------------------- Parse Resume ----------------------------- */
+  /* --------------------------- Parse Resume ------------------------------ */
 
   const resumeText = await parseResume(
     file.buffer
   );
+
+  const extractedCandidate = extractCandidateDetails(resumeText);
 
   /* -------------------------- ATS Engine Score --------------------------- */
 
@@ -142,6 +128,50 @@ const buildAnalysis = async (
       ? ai.missingSkills
       : localMissing;
 
+  const mergeField = (aiVal, fallbackVal) =>
+    typeof aiVal === "string" && aiVal.trim()
+      ? aiVal.trim()
+      : fallbackVal || "";
+
+  const candidate = {
+    name: mergeField(ai?.candidate?.name, extractedCandidate.name),
+    email: mergeField(ai?.candidate?.email, extractedCandidate.email),
+    phone: mergeField(ai?.candidate?.phone, extractedCandidate.phone),
+    linkedin: mergeField(ai?.candidate?.linkedin, extractedCandidate.linkedin),
+    github: mergeField(ai?.candidate?.github, extractedCandidate.github),
+    portfolio: mergeField(ai?.candidate?.portfolio, extractedCandidate.portfolio),
+    location: mergeField(ai?.candidate?.location, extractedCandidate.location),
+  };
+
+  const getFallbackVerdict = (score) => {
+    if (score >= 80) {
+      return {
+        rating: "Strong Match",
+        reason: `Strong ATS compatibility (${score}%). High keyword and structure alignment with the target role; AI insights are temporarily unavailable.`,
+      };
+    }
+    if (score >= 65) {
+      return {
+        rating: "Good Match",
+        reason: `Good ATS compatibility (${score}%). Solid core keyword coverage; AI insights are temporarily unavailable.`,
+      };
+    }
+    if (score >= 45) {
+      return {
+        rating: "Average Match",
+        reason: `Moderate ATS compatibility (${score}%). Consider adding more role-specific keywords; AI insights are temporarily unavailable.`,
+      };
+    }
+    return {
+      rating: "Poor Match",
+      reason: `Low ATS compatibility (${score}%). Resume is missing key job description terms; AI insights are temporarily unavailable.`,
+    };
+  };
+
+  const recruiterVerdict = isAIAvailable
+    ? (ai?.recruiterVerdict ?? EMPTY_VERDICT)
+    : getFallbackVerdict(atsScore);
+
   /* ---------------------------- Final Object ----------------------------- */
 
   return {
@@ -151,9 +181,7 @@ const buildAnalysis = async (
 
     preview: resumeText.slice(0, 500),
 
-    candidate:
-      ai?.candidate ??
-      EMPTY_CANDIDATE,
+    candidate,
 
     atsScore,
 
@@ -180,9 +208,7 @@ const buildAnalysis = async (
     interviewQuestions:
       ai?.interviewQuestions ?? [],
 
-    recruiterVerdict:
-      ai?.recruiterVerdict ??
-      EMPTY_VERDICT,
+    recruiterVerdict,
 
     isFallback: !isAIAvailable,
   };

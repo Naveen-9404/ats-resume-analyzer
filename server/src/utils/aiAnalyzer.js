@@ -35,7 +35,79 @@ const sanitizeErrorMessage = (message) =>
     ? message
         .replace(/(?:AIza|sk-)[a-zA-Z0-9_\-]+/g, "[REDACTED]")
         .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
+        .replace(/Bearer\s+[a-zA-Z0-9._\-]+/gi, "Bearer [REDACTED]")
     : "Unknown error";
+
+const classifyAIError = (error, status, sanitizedMessage) => {
+  const code = error?.code || error?.error?.code || null;
+  const name = error?.name || "Error";
+  const combined = `${name} ${code || ""} ${sanitizedMessage}`.toLowerCase();
+
+  if (
+    !env.geminiApiKey ||
+    sanitizedMessage === "GEMINI_API_KEY is not configured."
+  ) {
+    return {
+      category: "MISSING_API_KEY",
+      reason: "GEMINI_API_KEY is missing or empty.",
+    };
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /api_key_invalid|permission_denied|unauthorized|invalid api key/.test(combined)
+  ) {
+    return {
+      category: "UNAUTHORIZED",
+      reason: `Gemini API rejected credentials (HTTP ${status || "401/403"}). Verify GEMINI_API_KEY.`,
+    };
+  }
+
+  if (status === 404 || /model_not_found|not found/.test(combined)) {
+    return {
+      category: "MODEL_NOT_FOUND",
+      reason: `Configured Gemini model "${env.geminiModel}" was not found (HTTP 404).`,
+    };
+  }
+
+  if (
+    status === 429 ||
+    /rate_limit|resource_exhausted|quota|too many requests/.test(combined)
+  ) {
+    return {
+      category: "RATE_LIMITED",
+      reason: "Gemini API rate limit or quota exceeded (HTTP 429).",
+    };
+  }
+
+  if (
+    name === "APIConnectionTimeoutError" ||
+    /etimedout|econnrefused|enotfound|econnreset|timed out|network/.test(
+      combined
+    )
+  ) {
+    return {
+      category: "TIMEOUT_OR_NETWORK",
+      reason: "Gemini API request timed out or encountered a network error.",
+    };
+  }
+
+  if (
+    name === "SyntaxError" ||
+    sanitizedMessage === "Gemini returned an empty response."
+  ) {
+    return {
+      category: "INVALID_RESPONSE",
+      reason: "Gemini returned an empty or malformed JSON response.",
+    };
+  }
+
+  return {
+    category: "PROVIDER_ERROR",
+    reason: sanitizedMessage,
+  };
+};
 
 /* -------------------------------------------------------------------------- */
 /*                         Normalize AI Response                              */
@@ -202,15 +274,24 @@ ${resumeText}
 
     return normalizeAIResponse(parsed);
   } catch (error) {
+    const status = error?.status || error?.statusCode || null;
+    const message = sanitizeErrorMessage(error?.message);
+    const { category, reason } = classifyAIError(error, status, message);
+
     const errorDetails = {
+      category,
       name: error?.name || "Error",
-      status: error?.status || error?.statusCode || null,
+      status,
       code: error?.code || error?.error?.code || null,
       type: error?.type || error?.error?.type || null,
-      message: sanitizeErrorMessage(error?.message),
+      reason,
+      message,
     };
 
-    logger.error("VectorCV AI Provider Error", errorDetails);
+    logger.error(
+      `VectorCV AI Provider Error [${category}] (status: ${status ?? "N/A"}): ${reason}`,
+      errorDetails
+    );
 
     /* ---------------------------------------------------------------------- */
     /*                           Safe Fallback                                */

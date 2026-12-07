@@ -6,7 +6,6 @@ import {
 
 import {
   drawCard,
-  drawMetric,
   drawParagraph,
   drawProgressBar,
   drawSectionTitle,
@@ -91,7 +90,7 @@ export function drawCover(
 
   doc.text(
     `Candidate : ${
-      report?.candidate?.name ||
+      report?.candidate?.name?.trim() ||
       "Candidate"
     }`,
     PAGE.WIDTH / 2,
@@ -163,6 +162,14 @@ export function drawCover(
 /* CANDIDATE PROFILE                                       */
 /* ======================================================= */
 
+const splitFieldValue = (doc, value, maxWidth) => {
+  const display =
+    typeof value === "string" && value.trim() ? value.trim() : "-";
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  return doc.splitTextToSize(display, maxWidth).slice(0, 2);
+};
+
 export function drawCandidate(
   doc,
   report
@@ -175,66 +182,64 @@ export function drawCandidate(
     y
   );
 
+  const c =
+    report.candidate || {};
+
+  const colWidth = 78;
+  const rows = [
+    [
+      { label: "Name", lines: splitFieldValue(doc, c.name, colWidth) },
+      { label: "Email", lines: splitFieldValue(doc, c.email, colWidth) },
+    ],
+    [
+      { label: "Phone", lines: splitFieldValue(doc, c.phone, colWidth) },
+      { label: "LinkedIn", lines: splitFieldValue(doc, c.linkedin, colWidth) },
+    ],
+    [
+      { label: "GitHub", lines: splitFieldValue(doc, c.github, colWidth) },
+      { label: "Portfolio", lines: splitFieldValue(doc, c.portfolio, colWidth) },
+    ],
+  ];
+
+  const rowHeights = rows.map(([left, right]) =>
+    Math.max(left.lines.length, right.lines.length) > 1 ? 21 : 17
+  );
+
+  const cardHeight =
+    14 + rowHeights.reduce((sum, height) => sum + height, 0);
+
   drawCard(
     doc,
     PAGE.MARGIN_X,
     y,
     178,
-    58
+    cardHeight
   );
 
-  const c =
-    report.candidate || {};
+  let rowY = y + 11;
 
-  drawMetric(
-    doc,
-    "Name",
-    c.name || "-",
-    22,
-    y + 12
-  );
+  rows.forEach(([left, right], index) => {
+    const fields = [
+      { x: 22, ...left },
+      { x: 108, ...right },
+    ];
 
-  drawMetric(
-    doc,
-    "Email",
-    c.email || "-",
-    108,
-    y + 12
-  );
+    fields.forEach(({ x, label, lines }) => {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(FONT.small);
+      doc.setTextColor(COLORS.slate);
+      doc.text(label, x, rowY);
 
-  drawMetric(
-    doc,
-    "Phone",
-    c.phone || "-",
-    22,
-    y + 28
-  );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10);
+      doc.setTextColor(COLORS.navy);
+      doc.text(lines, x, rowY + 5.5);
+    });
 
-  drawMetric(
-    doc,
-    "LinkedIn",
-    c.linkedin || "-",
-    108,
-    y + 28
-  );
+    rowY += rowHeights[index];
+  });
 
-  drawMetric(
-    doc,
-    "GitHub",
-    c.github || "-",
-    22,
-    y + 44
-  );
-
-  drawMetric(
-    doc,
-    "Portfolio",
-    c.portfolio || "-",
-    108,
-    y + 44
-  );
-
-  return y + 70;
+  return y + cardHeight + 12;
 }
 
 /* ======================================================= */
@@ -985,6 +990,34 @@ export function drawInterview(
 /* RECRUITER VERDICT                                       */
 /* ======================================================= */
 
+const getScoreVerdictLabel = (score = 0) => {
+  if (score >= 80) return "Strong Match";
+  if (score >= 65) return "Good Match";
+  if (score >= 45) return "Average Match";
+  return "Poor Match";
+};
+
+const resolveVerdictRating = (report = {}) => {
+  const verdict = report.recruiterVerdict || {};
+  const score = Math.max(0, Math.min(100, Number(report.atsScore) || 0));
+  const isFallback = Boolean(
+    report.isFallback ||
+      /AI service was unavailable|fallback analysis/i.test(
+        `${verdict.reason || ""} ${report.summary || ""}`
+      )
+  );
+
+  if (!verdict.rating || isFallback) {
+    return getScoreVerdictLabel(score);
+  }
+
+  if (score >= 80 && verdict.rating === "Average Match") {
+    return "Strong Match";
+  }
+
+  return verdict.rating;
+};
+
 export function drawVerdict(
   doc,
   report,
@@ -1009,12 +1042,16 @@ export function drawVerdict(
   const verdict =
     report.recruiterVerdict || {};
 
+  const resolvedRating =
+    resolveVerdictRating(report);
+
   let badgeColor;
 
   switch (
-    verdict.rating
+    resolvedRating
   ) {
     case "Excellent Match":
+    case "Strong Match":
       badgeColor =
         COLORS.emerald;
       break;
@@ -1067,8 +1104,7 @@ export function drawVerdict(
   );
 
   doc.text(
-    verdict.rating ||
-      "Good Match",
+    resolvedRating,
     51,
     y + 18,
     {

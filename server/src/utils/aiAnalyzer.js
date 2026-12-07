@@ -12,16 +12,23 @@ import resumePrompt from "../prompts/resumePrompt.js";
 const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/openai/";
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const RETRY_BACKOFF_MS = [1000, 2000];
+const MAX_TRANSIENT_RETRIES = RETRY_BACKOFF_MS.length;
 
 const cleanConfigValue = (value) =>
   typeof value === "string"
     ? value.trim().replace(/^(["'])(.*)\1$/, "$2").trim()
     : "";
 
+const normalizeModelName = (value, defaultModel) =>
+  cleanConfigValue(value).replace(/^models\//i, "") || defaultModel;
+
 const resolvedApiKey = cleanConfigValue(env.geminiApiKey);
-const resolvedDefaultModel =
-  cleanConfigValue(env.geminiModel).replace(/^models\//i, "") ||
-  DEFAULT_GEMINI_MODEL;
+const resolvedDefaultModel = normalizeModelName(
+  env.geminiModel,
+  DEFAULT_GEMINI_MODEL
+);
 
 const client = new OpenAI({
   apiKey: resolvedApiKey || "missing-gemini-api-key",
@@ -29,6 +36,8 @@ const client = new OpenAI({
   baseURL: GEMINI_BASE_URL,
 
   timeout: 60000,
+
+  maxRetries: 0,
 });
 
 /* -------------------------------------------------------------------------- */
@@ -52,7 +61,23 @@ const sanitizeErrorMessage = (message) =>
         .replace(/Bearer\s+[a-zA-Z0-9._\-]+/gi, "Bearer [REDACTED]")
     : "Unknown error";
 
-const classifyAIError = (error, status, sanitizedMessage) => {
+const sleep = (ms) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const getErrorStatus = (error) =>
+  error?.status || error?.statusCode || null;
+
+const isTransientAIError = (error) => {
+  const status = getErrorStatus(error);
+  return status === 503 || status === 429;
+};
+
+const classifyAIError = (
+  error,
+  status,
+  sanitizedMessage,
+  attemptedModel = resolvedDefaultModel
+) => {
   const code =
     error?.code || error?.error?.code || error?.cause?.code || null;
   const name = error?.name || "Error";
@@ -85,7 +110,7 @@ const classifyAIError = (error, status, sanitizedMessage) => {
   if (status === 404 || /model_not_found|not found/.test(combined)) {
     return {
       category: "MODEL_NOT_FOUND",
-      reason: `Configured Gemini model "${resolvedDefaultModel}" was not found (HTTP 404).`,
+      reason: `Configured Gemini model "${attemptedModel}" was not found (HTTP 404).`,
     };
   }
 
@@ -103,6 +128,16 @@ const classifyAIError = (error, status, sanitizedMessage) => {
     return {
       category: "RATE_LIMITED",
       reason: "Gemini API rate limit or quota exceeded (HTTP 429).",
+    };
+  }
+
+  if (
+    status === 503 ||
+    /service_unavailable|unavailable|overloaded|high demand/.test(combined)
+  ) {
+    return {
+      category: "SERVICE_UNAVAILABLE",
+      reason: "Gemini API is temporarily overloaded or unavailable (HTTP 503).",
     };
   }
 
@@ -239,38 +274,14 @@ export function normalizeAIResponse(ai = {}) {
 /*                          AI Resume Intelligence                            */
 /* -------------------------------------------------------------------------- */
 
-export const getAISuggestions = async (
-  resumeText,
-  jobDescription
-) => {
-  try {
-    const apiKey = cleanConfigValue(env.geminiApiKey);
-    const model =
-      cleanConfigValue(env.geminiModel).replace(/^models\//i, "") ||
-      DEFAULT_GEMINI_MODEL;
-
-    if (!apiKey) {
-      throw new Error("GEMINI_API_KEY is not configured.");
-    }
-
-    const completion =
-      await client.chat.completions.create({
-        model,
-
-        temperature: 0,
-
-        response_format: {
-          type: "json_object",
-        },
-
-        messages: [
-          {
-            role: "system",
-            content: resumePrompt,
-          },
-          {
-            role: "user",
-            content: `
+const buildCompletionMessages = (resumeText, jobDescription) => [
+  {
+    role: "system",
+    content: resumePrompt,
+  },
+  {
+    role: "user",
+    content: `
 JOB DESCRIPTION
 ========================
 
@@ -283,9 +294,83 @@ RESUME
 
 ${resumeText}
 `,
-          },
-        ],
+  },
+];
+
+const requestCompletionWithRetry = async (
+  messages,
+  primaryModel,
+  fallbackModel
+) => {
+  const maxAttempts = MAX_TRANSIENT_RETRIES + 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const isFinalAttempt = attempt === maxAttempts - 1;
+    const activeModel =
+      isFinalAttempt && fallbackModel && fallbackModel !== primaryModel
+        ? fallbackModel
+        : primaryModel;
+
+    try {
+      const completion = await client.chat.completions.create({
+        model: activeModel,
+        temperature: 0,
+        response_format: {
+          type: "json_object",
+        },
+        messages,
       });
+
+      return { completion, modelUsed: activeModel };
+    } catch (error) {
+      error.attemptedModel = activeModel;
+
+      if (!isTransientAIError(error) || isFinalAttempt) {
+        throw error;
+      }
+
+      const delayMs =
+        RETRY_BACKOFF_MS[attempt] ??
+        RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1];
+      const nextIsFinal = attempt + 1 === maxAttempts - 1;
+      const nextModel =
+        nextIsFinal && fallbackModel && fallbackModel !== primaryModel
+          ? fallbackModel
+          : primaryModel;
+
+      logger.warn(
+        `VectorCV AI transient error (status: ${getErrorStatus(error)}) on model "${activeModel}" (attempt ${attempt + 1}/${maxAttempts}); retrying in ${delayMs}ms with "${nextModel}".`
+      );
+
+      await sleep(delayMs);
+    }
+  }
+};
+
+export const getAISuggestions = async (
+  resumeText,
+  jobDescription
+) => {
+  let primaryModel = resolvedDefaultModel;
+
+  try {
+    const apiKey = cleanConfigValue(env.geminiApiKey);
+    primaryModel = normalizeModelName(env.geminiModel, DEFAULT_GEMINI_MODEL);
+    const fallbackModel = normalizeModelName(
+      env.geminiFallbackModel,
+      DEFAULT_FALLBACK_GEMINI_MODEL
+    );
+
+    if (!apiKey) {
+      throw new Error("GEMINI_API_KEY is not configured.");
+    }
+
+    const messages = buildCompletionMessages(resumeText, jobDescription);
+    const { completion } = await requestCompletionWithRetry(
+      messages,
+      primaryModel,
+      fallbackModel
+    );
 
     const content =
       completion.choices?.[0]?.message?.content;
@@ -305,14 +390,21 @@ ${resumeText}
 
     return normalizeAIResponse(parsed);
   } catch (error) {
-    const status = error?.status || error?.statusCode || null;
+    const status = getErrorStatus(error);
     const message = sanitizeErrorMessage(error?.message);
-    const { category, reason } = classifyAIError(error, status, message);
+    const attemptedModel = error?.attemptedModel || primaryModel;
+    const { category, reason } = classifyAIError(
+      error,
+      status,
+      message,
+      attemptedModel
+    );
 
     const errorDetails = {
       category,
       name: error?.name || "Error",
       status,
+      model: attemptedModel,
       code: error?.code || error?.error?.code || error?.cause?.code || null,
       type: error?.type || error?.error?.type || null,
       reason,

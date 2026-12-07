@@ -88,6 +88,9 @@ const env = Object.freeze({
   geminiModel:
     cleanEnvString(process.env.GEMINI_MODEL).replace(/^models\//i, "") ||
     "gemini-2.5-flash",
+  geminiFallbackModel:
+    cleanEnvString(process.env.GEMINI_FALLBACK_MODEL).replace(/^models\//i, "") ||
+    "gemini-3.5-flash-lite",
 
   // Environment
   nodeEnv:

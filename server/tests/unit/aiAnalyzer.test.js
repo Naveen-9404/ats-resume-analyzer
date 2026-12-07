@@ -29,15 +29,18 @@ vi.mock("openai", () => ({
 
 const originalGeminiKey = process.env.GEMINI_API_KEY;
 const originalGeminiModel = process.env.GEMINI_MODEL;
+const originalGeminiFallbackModel = process.env.GEMINI_FALLBACK_MODEL;
 
 let logger;
 let normalizeAIResponse;
 let getAISuggestions;
 
-const loadAnalyzerWithEnv = async ({ apiKey, model } = {}) => {
+const loadAnalyzerWithEnv = async ({ apiKey, model, fallbackModel } = {}) => {
   // Assign "" rather than deleting so dotenv.config() does not re-inject values from .env
   process.env.GEMINI_API_KEY = apiKey !== undefined ? apiKey : "";
   process.env.GEMINI_MODEL = model !== undefined ? model : "";
+  process.env.GEMINI_FALLBACK_MODEL =
+    fallbackModel !== undefined ? fallbackModel : "";
 
   vi.resetModules();
   const loggerModule = await import("../../src/config/logger.js");
@@ -62,6 +65,12 @@ afterAll(() => {
     process.env.GEMINI_MODEL = originalGeminiModel;
   } else {
     delete process.env.GEMINI_MODEL;
+  }
+
+  if (originalGeminiFallbackModel !== undefined) {
+    process.env.GEMINI_FALLBACK_MODEL = originalGeminiFallbackModel;
+  } else {
+    delete process.env.GEMINI_FALLBACK_MODEL;
   }
 });
 
@@ -260,6 +269,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
       ),
       expectedStatus: 401,
       expectedCategory: "UNAUTHORIZED",
+      expectedCalls: 1,
     },
     {
       label: "403 Forbidden",
@@ -269,6 +279,7 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
       }),
       expectedStatus: 403,
       expectedCategory: "UNAUTHORIZED",
+      expectedCalls: 1,
     },
     {
       label: "404 Model Not Found",
@@ -279,9 +290,10 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
       }),
       expectedStatus: 404,
       expectedCategory: "MODEL_NOT_FOUND",
+      expectedCalls: 1,
     },
     {
-      label: "429 Rate Limit",
+      label: "429 Rate Limit (after retries exhausted)",
       err: Object.assign(new Error("Rate limit exceeded"), {
         name: "RateLimitError",
         status: 429,
@@ -289,29 +301,197 @@ describe("getAISuggestions (Mocked Gemini Client)", () => {
       }),
       expectedStatus: 429,
       expectedCategory: "RATE_LIMITED",
+      expectedCalls: 3,
     },
-  ])("should return transparent fallback and log sanitized details on $label", async ({ err, expectedStatus, expectedCategory }) => {
-    mockCreate.mockRejectedValueOnce(err);
+    {
+      label: "503 Service Unavailable (after retries exhausted)",
+      err: Object.assign(new Error("Service temporarily unavailable"), {
+        name: "InternalServerError",
+        status: 503,
+      }),
+      expectedStatus: 503,
+      expectedCategory: "SERVICE_UNAVAILABLE",
+      expectedCalls: 3,
+    },
+  ])("should return transparent fallback and log sanitized details on $label", async ({ err, expectedStatus, expectedCategory, expectedCalls }) => {
+    const loggerWarnSpy = vi
+      .spyOn(logger, "warn")
+      .mockImplementation(() => {});
+    mockCreate.mockRejectedValue(err);
+    vi.useFakeTimers();
 
-    const result = await getAISuggestions("Resume text", "Job description text");
+    try {
+      const pendingResult = getAISuggestions(
+        "Resume text",
+        "Job description text"
+      );
+      await vi.runAllTimersAsync();
+      const result = await pendingResult;
 
-    expect(mockCreate).toHaveBeenCalledTimes(1);
-    expect(result.isFallback).toBe(true);
-    expect(result.atsScore).toBeNull();
-    expect(result.careerReadiness).toBeNull();
-    expect(result.breakdown).toBeNull();
-    expect(result.matchedSkills).toBeNull();
-    expect(result.missingSkills).toBeNull();
-    expect(result.recruiterVerdict.reason).toContain("AI service was unavailable");
+      expect(mockCreate).toHaveBeenCalledTimes(expectedCalls);
+      expect(result.isFallback).toBe(true);
+      expect(result.atsScore).toBeNull();
+      expect(result.careerReadiness).toBeNull();
+      expect(result.breakdown).toBeNull();
+      expect(result.matchedSkills).toBeNull();
+      expect(result.missingSkills).toBeNull();
+      expect(result.recruiterVerdict.reason).toContain("AI service was unavailable");
 
-    const [loggedHeadline, loggedDetails] = loggerErrorSpy.mock.calls[0];
-    expect(loggedHeadline).toContain(`[${expectedCategory}]`);
-    expect(loggedHeadline).toContain(`status: ${expectedStatus}`);
-    expect(loggedDetails.category).toBe(expectedCategory);
-    expect(loggedDetails.status).toBe(expectedStatus);
-    expect(loggedDetails.message).not.toContain("AIzaSySecretExample12345");
-    expect(loggedDetails.message).not.toContain("AIzaSyAnotherKey");
-    expect(loggedDetails.message).not.toContain("tok_secret_123");
+      const [loggedHeadline, loggedDetails] = loggerErrorSpy.mock.calls[0];
+      expect(loggedHeadline).toContain(`[${expectedCategory}]`);
+      expect(loggedHeadline).toContain(`status: ${expectedStatus}`);
+      expect(loggedDetails.category).toBe(expectedCategory);
+      expect(loggedDetails.status).toBe(expectedStatus);
+      expect(loggedDetails.message).not.toContain("AIzaSySecretExample12345");
+      expect(loggedDetails.message).not.toContain("AIzaSyAnotherKey");
+      expect(loggedDetails.message).not.toContain("tok_secret_123");
+    } finally {
+      vi.useRealTimers();
+      loggerWarnSpy.mockRestore();
+      mockCreate.mockReset();
+    }
+  });
+
+  it("should retry after a transient 503 error and succeed on the next attempt", async () => {
+    const loggerWarnSpy = vi
+      .spyOn(logger, "warn")
+      .mockImplementation(() => {});
+    const transient503 = Object.assign(
+      new Error("Model is temporarily overloaded"),
+      { status: 503 }
+    );
+
+    mockCreate
+      .mockRejectedValueOnce(transient503)
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                atsScore: 84,
+                summary: "Recovered after transient 503.",
+              }),
+            },
+          },
+        ],
+      });
+
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    try {
+      const pendingResult = getAISuggestions(
+        "Resume text",
+        "Job description text"
+      );
+      await vi.runAllTimersAsync();
+      const result = await pendingResult;
+
+      expect(mockCreate).toHaveBeenCalledTimes(2);
+      expect(mockCreate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ model: "gemini-2.5-flash" })
+      );
+      expect(mockCreate).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ model: "gemini-2.5-flash" })
+      );
+      expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 1000);
+      expect(loggerWarnSpy).toHaveBeenCalledTimes(1);
+      expect(loggerErrorSpy).not.toHaveBeenCalled();
+      expect(result.isFallback).toBe(false);
+      expect(result.atsScore).toBe(84);
+      expect(result.summary).toBe("Recovered after transient 503.");
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+      loggerWarnSpy.mockRestore();
+    }
+  });
+
+  it("should retry twice with backoff (1s, 2s) and fall back to GEMINI_FALLBACK_MODEL on final attempt", async () => {
+    await loadAnalyzerWithEnv({
+      apiKey: "test-gemini-key",
+      model: "gemini-2.5-flash",
+      fallbackModel: "gemini-3.5-flash-lite",
+    });
+
+    const customErrorSpy = vi
+      .spyOn(logger, "error")
+      .mockImplementation(() => {});
+    const customWarnSpy = vi
+      .spyOn(logger, "warn")
+      .mockImplementation(() => {});
+
+    const err503 = Object.assign(new Error("Service unavailable"), {
+      status: 503,
+    });
+    const err429 = Object.assign(new Error("Rate limit exceeded"), {
+      status: 429,
+    });
+
+    mockCreate
+      .mockRejectedValueOnce(err503)
+      .mockRejectedValueOnce(err429)
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                atsScore: 79,
+                summary: "Succeeded on secondary Flash model.",
+              }),
+            },
+          },
+        ],
+      });
+
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    try {
+      const pendingResult = getAISuggestions(
+        "Resume text",
+        "Job description text"
+      );
+      await vi.runAllTimersAsync();
+      const result = await pendingResult;
+
+      expect(mockCreate).toHaveBeenCalledTimes(3);
+      expect(mockCreate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ model: "gemini-2.5-flash" })
+      );
+      expect(mockCreate).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ model: "gemini-2.5-flash" })
+      );
+      expect(mockCreate).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({ model: "gemini-3.5-flash-lite" })
+      );
+      expect(setTimeoutSpy).toHaveBeenNthCalledWith(
+        1,
+        expect.any(Function),
+        1000
+      );
+      expect(setTimeoutSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.any(Function),
+        2000
+      );
+      expect(customWarnSpy).toHaveBeenCalledTimes(2);
+      expect(customErrorSpy).not.toHaveBeenCalled();
+      expect(result.isFallback).toBe(false);
+      expect(result.atsScore).toBe(79);
+      expect(result.summary).toBe("Succeeded on secondary Flash model.");
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+      customWarnSpy.mockRestore();
+      customErrorSpy.mockRestore();
+      await loadAnalyzerWithEnv({ apiKey: "test-gemini-key" });
+    }
   });
 
   it("should return transparent fallback on timeout and network errors", async () => {
